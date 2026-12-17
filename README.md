@@ -141,3 +141,6 @@ For security concerns, please refer to [SECURITY.md](SECURITY.md).
 This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENSE) file for details.
 
 <!-- ci note -->
+
+---
+Local dev note: run `npx hardhat compile` before opening a pull request.
